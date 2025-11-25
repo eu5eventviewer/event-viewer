@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EU5 Campaign Event Tracker</title>
+    <style>
+        :root {
+            --bg-color: #1e1e1e;
+            --panel-bg: #252526;
+            --line-color: #3e3e42;
+            --text-color: #d4d4d4;
+            --text-muted: #888;
+            --accent-color: #4caf50;
+            --accent-hover: #45a049;
+            --track-width: 6px;
+            --axis-left: 60px;
+            --tracks-left: 70px;
+            --labels-left: 300px; /* Где начинаются названия */
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            margin: 0;
+            padding: 0;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        /* Верхняя панель управления */
+        header {
+            background: #2d2d30;
+            padding: 10px 20px;
+            border-bottom: 1px solid #3e3e42;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            z-index: 1000;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+        }
+
+        h1 { margin: 0; font-size: 18px; color: #fff; font-weight: 400; }
+
+        .controls { display: flex; gap: 10px; }
+        
+        button {
+            background: #3e3e42;
+            border: none;
+            color: #eee;
+            padding: 5px 12px;
+            border-radius: 3px;
+            cursor: pointer;
+            font-size: 12px;
+            transition: 0.2s;
+        }
+        button:hover { background: #505055; }
+        button.primary { background: var(--accent-color); color: white; }
+        button.primary:hover { background: var(--accent-hover); }
+
+        #file-input { display: none; }
+
+        /* Основная область скролла */
+        #main-container {
+            flex: 1;
+            overflow-y: auto;
+            position: relative;
+            padding-bottom: 500px; /* Чтобы можно было доскроллить до низа */
+        }
+
+        /* Зона Drop для файлов (если пусто) */
+        #empty-state {
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            border: 2px dashed #444;
+            padding: 40px;
+            text-align: center;
+            color: #666;
+            border-radius: 10px;
+            pointer-events: none;
+        }
+        
+        /* Ось времени */
+        .axis-line {
+            position: absolute;
+            left: var(--axis-left);
+            top: 0;
+            bottom: 0;
+            width: 1px;
+            background: var(--line-color);
+        }
+
+        .year-label {
+            position: absolute;
+            left: 10px;
+            width: 40px;
+            text-align: right;
+            font-size: 11px;
+            color: var(--text-muted);
+            font-family: monospace;
+            border-bottom: 1px solid #333;
+        }
+
+        /* Треки событий (вертикальные линии) */
+        .event-track {
+            position: absolute;
+            width: var(--track-width);
+            background-color: #569cd6;
+            border-radius: 2px;
+            cursor: pointer;
+            transition: opacity 0.2s;
+            z-index: 10;
+        }
+        .event-track:hover { filter: brightness(1.2); }
+        .event-track.done { opacity: 0.2; } /* Скрытые */
+
+        /* Цветовая кодировка */
+        .track-color-0 { background-color: #4caf50; }
+        .track-color-1 { background-color: #ce9178; }
+        .track-color-2 { background-color: #569cd6; }
+        .track-color-3 { background-color: #dcdcaa; }
+        .track-color-4 { background-color: #c586c0; }
+
+        /* Метки событий (справа) */
+        .event-label-group {
+            position: absolute;
+            left: var(--labels-left);
+            height: 24px;
+            display: flex;
+            align-items: center;
+            cursor: pointer;
+            z-index: 20;
+        }
+
+        /* Линия-коннектор от трека к метке */
+        .connector-line {
+            position: absolute;
+            height: 1px;
+            background: #444;
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        .event-label-text {
+            background: #252526;
+            padding: 2px 8px;
+            border-radius: 4px;
+            border: 1px solid #3e3e42;
+            font-size: 12px;
+            white-space: nowrap;
+            color: #ccc;
+            transition: 0.2s;
+        }
+
+        .event-label-group:hover .event-label-text,
+        .event-label-group.active .event-label-text {
+            border-color: var(--accent-color);
+            color: #fff;
+            background: #333;
+        }
+
+        .event-label-group.done .event-label-text {
+            text-decoration: line-through;
+            opacity: 0.5;
+        }
+
+        /* Детальная карточка (Popup) */
+        .event-popup {
+            position: absolute;
+            left: 100%; /* Справа от лейбла */
+            top: 0;
+            width: 450px;
+            max-height: 400px;
+            background: #1e1e1e;
+            border: 1px solid #555;
+            border-left: 4px solid var(--accent-color);
+            box-shadow: 0 5px 20px rgba(0,0,0,0.5);
+            padding: 0;
+            display: none;
+            z-index: 100;
+            overflow: hidden;
+            flex-direction: column;
+            border-radius: 0 4px 4px 4px;
+            margin-left: 10px;
+        }
+
+        /* Показываем попап при ховере или если активен */
+        .event-label-group:hover .event-popup { display: flex; }
+        .event-label-group.active .event-popup { display: flex; border-color: #dcdcaa; z-index: 1000; }
+
+        .popup-header {
+            padding: 10px;
+            background: #252526;
+            border-bottom: 1px solid #333;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+        }
+        .popup-title { font-weight: bold; color: #fff; font-size: 13px; margin-bottom: 4px;}
+        .popup-meta { font-size: 11px; color: #888; font-family: monospace; }
+        
+        .popup-body {
+            padding: 10px;
+            overflow-y: auto;
+            flex: 1;
+        }
+
+        .popup-actions {
+            padding: 8px;
+            border-top: 1px solid #333;
+            background: #252526;
+            display: flex;
+            justify-content: flex-end;
+            gap: 5px;
+        }
+
+        /* Pretty Print Code Styles */
+        .pretty-code { font-family: 'Consolas', monospace; font-size: 11px; line-height: 1.4; color: #d4d4d4; }
+        .key { color: #9cdcfe; }
+        .value { color: #ce9178; }
+        .section-header { text-transform: uppercase; font-size: 10px; color: #666; margin: 10px 0 4px 0; border-bottom: 1px solid #333; }
+
+    </style>
+</head>
+<body>
+
+<header>
+    <div style="display:flex; align-items:center; gap:10px;">
+        <h1>EU5 Tracker</h1>
+        <button onclick="document.getElementById('file-input').click()">+ Load File</button>
+        <span id="file-name" style="font-size:12px; color:#888;"></span>
+    </div>
+    <div class="controls">
+        <label style="font-size:12px; display:flex; align-items:center; cursor:pointer;">
+            <input type="checkbox" id="show-hidden-check" onchange="toggleHiddenVisibility()"> 
+            <span style="margin-left:5px;">Show Completed</span>
+        </label>
+        <button onclick="resetProgress()" style="color:#f44336;">Reset Progress</button>
+    </div>
+</header>
+<input type="file" id="file-input" accept=".txt">
+
+<div id="main-container">
+    <div id="empty-state">Drag & Drop event file here<br>(e.g. flavor_MOS.txt)</div>
+    <div class="axis-line" id="axis"></div>
+    <div id="tracks-layer"></div>
+    <div id="labels-layer"></div>
+    <div id="connectors-layer"></div>
+</div>
+
+<script>
+    // --- Config ---
+    const PIXELS_PER_YEAR = 20;
+    const LABEL_HEIGHT = 26; // Высота лейбла + отступ
+    const TRACK_GAP = 10;
+    
+    // --- State ---
+    let completedEvents = new Set();
+    let currentEvents = [];
+    let startYear = 1337;
+
+    // --- Init ---
+    loadState();
+    
+    const container = document.getElementById('main-container');
+    const fileInput = document.getElementById('file-input');
+
+    // Drag & Drop
+    document.body.addEventListener('dragover', e => e.preventDefault());
+    document.body.addEventListener('drop', e => {
+        e.preventDefault();
+        const file = e.dataTransfer.files[0];
+        if(file) loadFile(file);
+    });
+    fileInput.addEventListener('change', e => { if(e.target.files[0]) loadFile(e.target.files[0]); });
+
+    function loadFile(file) {
+        document.getElementById('empty-state').style.display = 'none';
+        document.getElementById('file-name').innerText = file.name;
+        
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            currentEvents = parseParadoxScript(e.target.result);
+            render();
+        };
+        reader.readAsText(file);
+    }
+
+    // --- Persistence ---
+    function loadState() {
+        const saved = localStorage.getItem('eu5_tracker_completed');
+        if (saved) {
+            completedEvents = new Set(JSON.parse(saved));
+        }
+    }
+
+    function saveState() {
+        localStorage.setItem('eu5_tracker_completed', JSON.stringify([...completedEvents]));
+    }
+
+    function markAsDone(eventId) {
+        if (completedEvents.has(eventId)) {
+            completedEvents.delete(eventId); // Toggle off if needed
+        } else {
+            completedEvents.add(eventId);
+        }
+        saveState();
+        render(); // Re-render to update classes/visibility
+    }
+
+    function resetProgress() {
+        if(confirm("Reset all campaign progress?")) {
+            completedEvents.clear();
+            saveState();
+            render();
+        }
+    }
+
+    function toggleHiddenVisibility() {
+        document.body.classList.toggle('show-hidden');
+        render(); // Простой ререндер для обновления лейаута
+    }
+
+    // --- Parser (тот же, что и раньше, с небольшими улучшениями) ---
+    function parseParadoxScript(text) {
+        text = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+        const events = [];
+        const lines = text.split('\n');
+        
+        function findBlockEnd(lines, startIdx) {
+            let open = 0;
+            let started = false;
+            for(let i=startIdx; i<lines.length; i++){
+                const line = lines[i].split('#')[0];
+                if(line.includes('{')) { open += (line.match(/{/g)||[]).length; started = true; }
+                if(line.includes('}')) { open -= (line.match(/}/g)||[]).length; }
+                if(started && open <= 0) return i;
+            }
+            return lines.length-1;
+        }
+
+        let currentComment = null;
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i].trim();
+            if (!line) continue;
+            if (line.startsWith('#') && !line.match(/^#+$/)) {
+                currentComment = line.replace(/^#\s*/, '');
+                continue;
+            }
+            const match = line.match(/^([\w\.]+)\s*=\s*\{/);
+            if (match) {
+                const end = findBlockEnd(lines, i);
+                const body = lines.slice(i, end+1).join('\n');
+                if (body.includes('dynamic_historical_event')) {
+                    const f = body.match(/from\s*=\s*(\d{4})\.(\d+)\.(\d+)/);
+                    const t = body.match(/to\s*=\s*(\d{4})\.(\d+)\.(\d+)/);
+                    if (f && t) {
+                        events.push({
+                            id: match[1],
+                            title: currentComment || match[1],
+                            start: parseInt(f[1]) + parseInt(f[2])/12,
+                            end: parseInt(t[1]) + parseInt(t[2])/12,
+                            sy: parseInt(f[1]),
+                            ey: parseInt(t[1]),
+                            body: body
+                        });
+                    }
+                }
+                currentComment = null;
+                i = end;
+            } else if(line.includes('=')) currentComment = null;
+        }
+        return events.sort((a,b) => a.start - b.start);
+    }
+
+    // --- Renderer ---
+    function render() {
+        const tracksLayer = document.getElementById('tracks-layer');
+        const labelsLayer = document.getElementById('labels-layer');
+        const connectorsLayer = document.getElementById('connectors-layer');
+        const axis = document.getElementById('axis'); // для меток лет
+        
+        tracksLayer.innerHTML = '';
+        labelsLayer.innerHTML = '';
+        connectorsLayer.innerHTML = '';
+        
+        // Удаляем старые метки лет, кроме самой линии
+        Array.from(container.getElementsByClassName('year-label')).forEach(e => e.remove());
+
+        if (currentEvents.length === 0) return;
+
+        const showHidden = document.getElementById('show-hidden-check').checked;
+        
+        // Фильтрация для рендера (но сохраняем индексы)
+        const activeEvents = currentEvents.filter(e => showHidden || !completedEvents.has(e.id));
+        
+        if(activeEvents.length === 0) return;
+
+        const minYear = activeEvents[0].sy;
+        const maxYear = Math.max(...activeEvents.map(e => e.ey));
+        startYear = minYear;
+
+        // Рисуем сетку лет
+        for(let y = minYear; y <= maxYear + 20; y+=5) {
+            const lbl = document.createElement('div');
+            lbl.className = 'year-label';
+            lbl.innerText = y;
+            lbl.style.top = (y - minYear) * PIXELS_PER_YEAR + 'px';
+            container.appendChild(lbl);
+        }
+        axis.style.height = (maxYear - minYear + 100) * PIXELS_PER_YEAR + 'px';
+
+        // --- Layout Logic ---
+        
+        // 1. Tracks Packing (по горизонтали слева)
+        const trackEnds = []; // когда освобождается трек
+        const eventPositions = []; // сохраняем координаты: {id, trackIndex, top, height}
+
+        activeEvents.forEach(evt => {
+            const top = (evt.start - minYear) * PIXELS_PER_YEAR;
+            const height = Math.max(2, (evt.end - evt.start) * PIXELS_PER_YEAR);
+            
+            let trackIdx = 0;
+            while(trackEnds[trackIdx] > top) trackIdx++;
+            trackEnds[trackIdx] = top + height + 2; // +2px зазор
+
+            eventPositions.push({
+                evt,
+                trackIdx,
+                top,
+                height,
+                trackLeft: 70 + trackIdx * TRACK_GAP
+            });
+        });
+
+        // 2. Labels Packing (по вертикали справа, чтобы не накладывались)
+        // Нам нужно знать, где заканчивается предыдущий лейбл
+        let lastLabelBottom = -100;
+        
+        eventPositions.forEach(pos => {
+            // Идеальная позиция лейбла - напротив начала события
+            let labelTop = pos.top;
+            
+            // Если накладывается на предыдущий, сдвигаем вниз
+            if (labelTop < lastLabelBottom + 2) {
+                labelTop = lastLabelBottom + 2;
+            }
+            
+            lastLabelBottom = labelTop + LABEL_HEIGHT;
+
+            // --- Draw Everything ---
+            const isDone = completedEvents.has(pos.evt.id);
+
+            // 1. Track
+            const track = document.createElement('div');
+            track.className = `event-track track-color-${pos.trackIdx % 5} ${isDone ? 'done' : ''}`;
+            track.style.top = pos.top + 'px';
+            track.style.height = pos.height + 'px';
+            track.style.left = pos.trackLeft + 'px';
+            
+            // Связь трека с лейблом при ховере
+            track.onmouseenter = () => labelGroup.classList.add('active'); // highlight label
+            track.onmouseleave = () => { if(!labelGroup.classList.contains('locked')) labelGroup.classList.remove('active'); };
+            track.onclick = () => labelGroup.click(); // Proxy click
+            
+            tracksLayer.appendChild(track);
+
+            // 2. Label Group (Label + Popup)
+            const labelGroup = document.createElement('div');
+            labelGroup.className = `event-label-group ${isDone ? 'done' : ''}`;
+            labelGroup.style.top = labelTop + 'px';
+            
+            // Внутренний HTML
+            const btnText = isDone ? "Restore" : "Mark Done";
+            
+            labelGroup.innerHTML = `
+                <div class="event-label-text">${pos.evt.title}</div>
+                <div class="event-popup">
+                    <div class="popup-header">
+                        <div>
+                            <div class="popup-title">${pos.evt.title}</div>
+                            <div class="popup-meta">${pos.evt.id} (${pos.evt.sy} - ${pos.evt.ey})</div>
+                        </div>
+                        <button onclick="event.stopPropagation(); this.closest('.event-label-group').classList.remove('active', 'locked')">✕</button>
+                    </div>
+                    <div class="popup-body">
+                        ${generatePopupContent(pos.evt.body)}
+                    </div>
+                    <div class="popup-actions">
+                         <button class="${isDone ? '' : 'primary'}" onclick="event.stopPropagation(); markAsDone('${pos.evt.id}')">${btnText}</button>
+                    </div>
+                </div>
+            `;
+
+            // Logic for locking/pinning
+            labelGroup.onclick = (e) => {
+                // Если кликнули не на кнопку внутри
+                const wasLocked = labelGroup.classList.contains('locked');
+                
+                // Закрываем все остальные
+                document.querySelectorAll('.event-label-group.locked').forEach(el => {
+                    if(el !== labelGroup) el.classList.remove('locked', 'active');
+                });
+
+                if (wasLocked) {
+                    labelGroup.classList.remove('locked', 'active');
+                } else {
+                    labelGroup.classList.add('locked', 'active');
+                    // Scroll logic if needed?
+                }
+            };
+
+            labelsLayer.appendChild(labelGroup);
+
+            // 3. Connector Line
+            // От верха трека до середины лейбла
+            const connector = document.createElement('div');
+            connector.className = 'connector-line';
+            const startX = pos.trackLeft + 6; // right side of track
+            const endX = 300; // labels-left
+            const startY = pos.top;
+            const endY = labelTop + 12; // middle of label
+
+            // Рисуем простую горизонталь + вертикаль или SVG. Сделаем проще: 
+            // SVG линия была бы идеальна, но CSS border тоже ок.
+            // Сделаем L-образную линию через два дива или SVG.
+            // Давайте используем SVG для коннекторов, это проще всего для диагоналей
+        });
+
+        // Рисуем коннекторы одним SVG слоем для скорости
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.style.position = 'absolute';
+        svg.style.left = 0; svg.style.top = 0; svg.style.width = '100%'; svg.style.height = document.getElementById('axis').style.height;
+        svg.style.pointerEvents = 'none';
+        
+        eventPositions.forEach((pos, i) => {
+             const labelTop = parseFloat(labelsLayer.children[i].style.top) + 12;
+             const trackX = pos.trackLeft + 4;
+             const trackY = pos.top;
+             const labelX = 300;
+
+             const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+             // Кривая Безье от трека к лейблу
+             path.setAttribute("d", `M ${trackX} ${trackY} C ${trackX+50} ${trackY}, ${labelX-50} ${labelTop}, ${labelX} ${labelTop}`);
+             path.setAttribute("fill", "none");
+             path.setAttribute("stroke", "#444");
+             path.setAttribute("stroke-width", "1");
+             svg.appendChild(path);
+        });
+        connectorsLayer.appendChild(svg);
+    }
+
+    // --- Content Formatting ---
+    function generatePopupContent(rawText) {
+        // Парсим Trigger и Options
+        let html = '';
+        
+        // Trigger
+        const triggerMatch = rawText.match(/trigger\s*=\s*\{/);
+        if(triggerMatch) {
+             const start = triggerMatch.index;
+             const end = findBlockEndIndex(rawText, start);
+             const triggerBody = rawText.substring(start + triggerMatch[0].length, end);
+             html += `<div class="section-header">Conditions</div><div class="pretty-code">${prettify(triggerBody)}</div>`;
+        }
+
+        // Options
+        const opts = [...rawText.matchAll(/option\s*=\s*\{/g)];
+        if(opts.length > 0) html += `<div class="section-header">Options</div>`;
+        
+        opts.forEach(m => {
+            const end = findBlockEndIndex(rawText, m.index);
+            const optBody = rawText.substring(m.index + m[0].length, end);
+            
+            // Extract Name
+            const nameMatch = optBody.match(/name\s*=\s*([\w\.]+)/);
+            const name = nameMatch ? nameMatch[1] : "Option";
+            const cleanBody = optBody.replace(/name\s*=\s*[\w\.]+\s*/, '');
+            
+            html += `
+                <div style="margin-bottom:8px; border-left:2px solid #555; padding-left:8px;">
+                    <div style="font-weight:bold; font-size:11px; color:#fff;">${name}</div>
+                    <div class="pretty-code">${prettify(cleanBody)}</div>
+                </div>
+            `;
+        });
+
+        return html;
+    }
+
+    function findBlockEndIndex(text, startIdx) {
+        let open = 0;
+        let started = false;
+        for(let i=startIdx; i<text.length; i++) {
+            if(text[i] === '{') { open++; started = true; }
+            if(text[i] === '}') { open--; }
+            if(started && open === 0) return i;
+        }
+        return text.length;
+    }
+
+    function prettify(text) {
+        if(!text) return "";
+        let indent = 0;
+        return text.split('\n').map(line => {
+            line = line.trim();
+            if(!line) return "";
+            if(line.includes('}')) indent = Math.max(0, indent-1);
+            
+            let content = line;
+            if(line.includes('=')) {
+                const parts = line.split('=');
+                content = `<span class="key">${parts[0].trim()}</span> = <span class="value">${parts.slice(1).join('=').trim()}</span>`;
+            } else if (line.match(/^[A-Z_]+$/)) { // UPPERCASE boolean logic
+                 content = `<span class="key" style="color:#dcdcaa">${line}</span>`;
+            }
+
+            const spaces = "&nbsp;&nbsp;".repeat(indent);
+            if(line.includes('{')) indent++;
+            return `<div>${spaces}${content}</div>`;
+        }).join('');
+    }
+
+</script>
+</body>
+</html>
